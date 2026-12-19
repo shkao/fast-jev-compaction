@@ -9,6 +9,7 @@ import type {
 } from 'claude-code';
 
 import { compact, reductionRatio, resolveOptions } from '../src/compact.js';
+import { redactDeep } from '../src/redact.js';
 import { buildJevRequest, DEFAULT_MODEL, parseJevResponse } from '../src/request.js';
 import type {
   CompactOptions,
@@ -89,11 +90,19 @@ export function resolveHookConfig(options: PluginOptions): HookConfig {
   return config;
 }
 
-/** A `JevAsker` over the engine's `$.http.fetch`. */
-export function jevAsker(fetchFn: HookFetch, apiKey: string, model: string): JevAsker {
+/** A `JevAsker` over the engine's `$.http.fetch`. Secrets are redacted from what is sent (`onRedact` gets the count). */
+export function jevAsker(
+  fetchFn: HookFetch,
+  apiKey: string,
+  model: string,
+  onRedact: (count: number) => void = () => {},
+): JevAsker {
   return {
     async ask(state, questions) {
-      const request = buildJevRequest({ apiKey, model }, state, questions);
+      const safeState = redactDeep(state, [apiKey]);
+      const safeQuestions = redactDeep(questions, [apiKey]);
+      onRedact(safeState.count + safeQuestions.count);
+      const request = buildJevRequest({ apiKey, model }, safeState.value, safeQuestions.value);
       const response = await fetchFn(request.url, {
         method: request.method,
         headers: request.headers,
