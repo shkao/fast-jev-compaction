@@ -76,6 +76,9 @@ function looksLikeCode(value: string): boolean {
   );
 }
 
+/** Field names whose string value is a credential whatever its shape. */
+const SECRET_FIELD = /(?:api[_-]?key|access[_-]?key|token|secret|password|passwd|credential)s?$/i;
+
 export type Redaction = { text: string; count: number };
 
 /** Replaces every credential-shaped substring of `text`. */
@@ -152,7 +155,13 @@ export function redactDeep<T>(value: T, known: readonly string[] = []): { value:
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === 'object') {
       const o: Record<string, unknown> = {};
-      for (const [k, x] of Object.entries(v)) o[k] = walk(x);
+      for (const [k, x] of Object.entries(v)) {
+        const named = typeof x === 'string' && x.length >= 8 && SECRET_FIELD.test(k);
+        if (named && !x.includes(REDACTED) && !looksLikeCode(x)) {
+          count++;
+          o[k] = REDACTED;
+        } else o[k] = walk(x);
+      }
       return o;
     }
     return v;

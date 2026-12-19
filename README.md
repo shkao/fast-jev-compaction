@@ -121,6 +121,10 @@ stage was needed, and the number of requests.
 
 ## Limitations
 
+- The Claude Code plugin replaces credential-shaped values in message texts
+  and tool inputs with `[REDACTED]` before sending them to TypeSafe. It works
+  by pattern, so a secret with no telling shape or field name still goes out.
+  The library itself sends what you give it unless you pass `view`.
 - Only tool calls and results are candidates; text messages are never removed
   or shortened in the output (they are only abridged in the state Jev sees).
 - Token sizes are estimates from character counts, not a tokenizer.

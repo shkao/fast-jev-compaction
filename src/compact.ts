@@ -327,7 +327,10 @@ export async function compact(
   let batches: ToolCall[][] = [];
   const answers = new Map<string, CallAnswer>();
   if (candidates.length > 0) {
-    const state = fitState(messages, calls, resolved);
+    const { view } = options;
+    const seen = view ? messages.map(view) : messages;
+    const seenCalls = view ? collectToolCalls(seen, resolved.preserveRecentMessages) : calls;
+    const state = fitState(seen, seenCalls, resolved);
     fitted = state;
     batches = batchCalls(candidates, state.tokens, resolved);
     const answered = await Promise.all(

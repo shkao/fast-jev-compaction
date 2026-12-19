@@ -271,9 +271,26 @@ export async function compactSession(
   messages: readonly SessionMessage[],
   config: HookConfig,
   fetchFn: HookFetch,
+  onRedact: (count: number) => void = () => {},
 ): Promise<SessionCompaction> {
-  if (!config.apiKey) throw new Error('TYPESAFE_API_KEY is not configured');
-  const result = await compact(messages, jevAsker(fetchFn, config.apiKey, config.model), config);
+  const { apiKey } = config;
+  if (!apiKey) throw new Error('TYPESAFE_API_KEY is not configured');
+  // Redacted here, before the library shortens anything, and once more by the
+  // asker on the finished request, which also covers the configured goal.
+  const view = (message: Message): Message => {
+    const { value, count } = redactDeep(
+      { text: message.text, inputs: message.toolUses.map((tool) => tool.input) },
+      [apiKey],
+    );
+    onRedact(count);
+    return {
+      ...message,
+      text: value.text,
+      toolUses: message.toolUses.map((tool, n) => ({ ...tool, input: value.inputs[n]! })),
+    };
+  };
+  const asker = jevAsker(fetchFn, apiKey, config.model, onRedact);
+  const result = await compact(messages, asker, { ...config, view });
   return { result, messages: toSessionMessages(messages, result.messages) };
 }
 
@@ -373,10 +390,19 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
     try {
       const config = { ...configured, apiKey: await getApiKey($, configured) };
-      const { result, messages } = await compactSession(event.messages, config, async (url, init) => {
-        const response = await $.http.fetch(url, init);
-        return { status: response.status, ok: response.ok, text: response.text };
-      });
+      let redacted = 0;
+      const { result, messages } = await compactSession(
+        event.messages,
+        config,
+        async (url, init) => {
+          const response = await $.http.fetch(url, init);
+          return { status: response.status, ok: response.ok, text: response.text };
+        },
+        (count) => {
+          redacted += count;
+        },
+      );
+      if (redacted > 0) $.ui.log(`redacted ${redacted} secret-shaped value(s) from the Jev request`);
       if (config.logDecisions) for (const line of decisionLogLines(result)) $.ui.log(line);
       if (reductionRatio(result) < config.minReductionRatio) {
         notify(

@@ -105,6 +105,12 @@ export interface CompactOptions {
   maxRequestTokens?: number;
   /** Characters of a dropped tool result to retain. Default 300. */
   truncateHeadChars?: number;
+  /**
+   * The message as Jev may see it, applied before anything is shortened (a
+   * credential cut in half no longer looks like one). Must keep the tool
+   * uses and their ids. The returned transcript is never changed by it.
+   */
+  view?: (message: Message) => Message;
 }
 
 export interface ResolvedCompactOptions {

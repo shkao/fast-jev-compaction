@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { jevAsker } from '../hooks/fast-jev.js';
+import { compactSession, jevAsker, resolveHookConfig } from '../hooks/fast-jev.js';
 import { REDACTED, redactDeep, redactSecrets } from '../src/redact.js';
 
 // Fake credentials, assembled at run time so no credential-shaped literal sits in the repo.
@@ -117,5 +117,54 @@ describe('jevAsker', () => {
     }
     expect(sent.headers?.authorization).toBe(`Bearer ${ownKey}`);
     expect(() => JSON.parse(sent.body ?? '')).not.toThrow();
+  });
+});
+
+describe('compactSession', () => {
+  /** Every request body sent while compacting a session with these tool inputs and this narration. */
+  async function sentFor(inputs: Record<string, unknown>[], narration = 'working', maxStateTokens = 25_000) {
+    const bodies: string[] = [];
+    const messages = [
+      { role: 'user', text: 'start', toolUses: [] },
+      ...inputs.flatMap((input, n) => [
+        { role: 'assistant', text: narration, toolUses: [{ tool_use_id: `u${n}`, tool: 'Bash', input }] },
+        { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: `u${n}`, text: 'r'.repeat(900), isError: false }] },
+      ]),
+    ] as never;
+    const config = { ...resolveHookConfig({ preserveRecentMessages: 0, maxStateTokens }), apiKey: 'own-key-123456' };
+    const out = await compactSession(messages, config, async (_url, init) => {
+      bodies.push(init?.body ?? '');
+      const answers = Object.fromEntries(
+        Object.keys(JSON.parse(init?.body ?? '{}').questions).map((name) => [name, { noul: 1 }]),
+      );
+      return { status: 200, ok: true, text: JSON.stringify({ answers }) };
+    });
+    expect(bodies.length).toBeGreaterThan(0);
+    return { sent: bodies.join('\n'), out, messages };
+  }
+
+  it('redacts before inputs are cut, so no half of a credential is sent', async () => {
+    // Inputs are cut at 1000 characters; this one is cut 12 characters into the token.
+    const { sent } = await sentFor([{ command: `${'x '.repeat(487)}${SECRETS.github}` }]);
+    expect(sent).not.toContain(SECRETS.github.slice(0, 8));
+  });
+
+  it('redacts before long texts are abridged', async () => {
+    const text = `${'word '.repeat(78)}${SECRETS.github} ${'word '.repeat(200)}`;
+    const { sent } = await sentFor([{ command: 'ls' }, { command: 'pwd' }], text, 800);
+    expect(sent).toContain('chars omitted');
+    expect(sent).not.toContain(SECRETS.github.slice(0, 8));
+  });
+
+  it('uses the name of a field to spot a password with no shape', async () => {
+    const { sent } = await sentFor([{ env: { dbPassword: 'correct horse battery' }, note: 'plain' }]);
+    expect(sent).not.toContain('correct horse');
+    expect(sent).toContain('plain');
+  });
+
+  it('never changes the transcript it hands back', async () => {
+    const { out, messages } = await sentFor([{ command: `echo ${SECRETS.github}` }]);
+    expect(out.result.messages).toEqual(messages);
+    expect(out.messages[1]!.toolUses[0]!.input).toEqual({ command: `echo ${SECRETS.github}` });
   });
 });
